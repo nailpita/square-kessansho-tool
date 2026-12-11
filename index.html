@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Square → 青色申告決算書 集計ツール</title>
+<title>Squareの売上をらくらく確定申告仕訳ツール</title>
 <meta name="theme-color" content="#B85C7A">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -75,6 +75,10 @@
   td.num{text-align:right;font-variant-numeric:tabular-nums;}
   tr.total td{font-weight:700;border-top:2px solid var(--ink);border-bottom:none;}
   .table-scroll{border-radius:8px;border:1px solid var(--line);overflow:hidden;}
+  /* スマホで表の文字が1文字ずつ縦に折り返さないよう、表は横にスクロールできるようにする */
+  .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+  .table-scroll th,.table-scroll td{white-space:nowrap;}
+  .table-scroll td{max-width:none;}
 
   .formRow{display:grid;grid-template-columns:1fr 1fr;gap:10px;min-width:0;}
   .formRow label{min-width:0;}
@@ -114,7 +118,7 @@
 
   <header>
     <p class="eyebrow">青色申告決算書に転記しやすく</p>
-    <h1>Square売上 年間集計ツール</h1>
+    <h1>Squareの売上をらくらく<br>確定申告仕訳ツール</h1>
     <p class="lead">Squareの「お取引」CSVを月ごとにアップロードしていくと、決算書1ページ目の①「売上(収入)金額」と、2ページ目の「月別売上金額」の表に、そのまま書き写せる形にまとめます。</p>
   </header>
   <div id="sgBox"></div>
@@ -774,9 +778,9 @@ function syncYearOptions(){
 }
 
 // ---- 経費(仕訳) ----
-const EXPENSE_CATEGORIES = ['仕入高','租税公課','荷造運賃','水道光熱費','旅費交通費','通信費','広告宣伝費','接待交際費','損害保険料','修繕費','消耗品費','減価償却費','福利厚生費','給料賃金','外注工賃','利子割引料','地代家賃','貸倒金','研修費','支払手数料','雑費'];
+const EXPENSE_CATEGORIES = ['仕入高','租税公課','荷造運賃','水道光熱費','旅費交通費','通信費','広告宣伝費','接待交際費','損害保険料','修繕費','消耗品費','減価償却費','福利厚生費','給料賃金','外注工賃','利子割引料','地代家賃','貸倒金','車両費','研修費','支払手数料','雑費'];
 // 決算書の表示名(仕入高は「売上原価」の欄、研修費・支払手数料は経費の空欄に科目名を書いて記入)
-const CATEGORY_LABEL = {'仕入高':'仕入高(売上原価 ③欄)','研修費':'研修費(空欄に記入)','支払手数料':'支払手数料(空欄に記入)'};
+const CATEGORY_LABEL = {'仕入高':'仕入高(売上原価 ③欄)','車両費':'車両費(空欄に記入)','研修費':'研修費(空欄に記入)','支払手数料':'支払手数料(空欄に記入)'};
 let expenseEntries = []; // {id, date, category, amount, memo, payMethod, receipt:{name,type,data}}
 let expIdCounter = 1;
 let editingExpenseId = null;
@@ -1673,7 +1677,8 @@ function normShop(name){
 const SHOP_HINTS = [
   [/ネイル|NAIL|ジェル|TAT|ティーエー|ビューティーガレージ|BEAUTYGARAGE|プリジェル|パラジェル/, '仕入高'],
   [/セリア|SERIA|ダイソー|DAISO|キャンドゥ|CANDO|ニトリ|NITORI|ホームセンター|コーナン|カインズ|ロフト|LOFT|ASKUL|アスクル|モノタロウ|MONOTARO/, '消耗品費'],
-  [/ENEOS|エネオス|出光|IDEMITSU|COSMO|コスモ石油|シェル|SHELL|ガソリン|駐車|パーキング|PARKING|JR|バス|交通|タクシー|TAXI|SUICA|SUGOCA|NIMOCA/, '旅費交通費'],
+  [/ENEOS|エネオス|出光|IDEMITSU|COSMO|コスモ石油|シェル|SHELL|ガソリン|オートバックス|イエローハット|洗車/, '車両費'],
+  [/駐車|パーキング|PARKING|JR|バス|交通|タクシー|TAXI|SUICA|SUGOCA|NIMOCA/, '旅費交通費'],
   [/ドコモ|DOCOMO|KDDI|ソフトバンク|SOFTBANK|楽天モバイル|オプテージ|OPTAGE|MINEO|NTT|WIFI|郵便|切手|APPLE|アップル|GOOGLE|ICLOUD|CANVA|ADOBE/, '通信費'],
   [/電力|でんき|電気|ガス|水道/, '水道光熱費'],
   [/INSTAGRAM|META|FACEBOOK|ホットペッパー|HOTPEPPER|広告|チラシ|プリントパック|ラクスル|RAKSUL/, '広告宣伝費'],
