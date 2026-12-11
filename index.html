@@ -4,6 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Square → 青色申告決算書 集計ツール</title>
+<meta name="theme-color" content="#B85C7A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="確定申告">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap');
 
@@ -109,6 +117,7 @@
     <h1>Square売上 年間集計ツール</h1>
     <p class="lead">Squareの「お取引」CSVを月ごとにアップロードしていくと、決算書1ページ目の①「売上(収入)金額」と、2ページ目の「月別売上金額」の表に、そのまま書き写せる形にまとめます。</p>
   </header>
+  <div id="sgBox"></div>
 
   <div class="card" id="yearCard">
     <div class="yearRow" style="margin-bottom:0;">
@@ -453,7 +462,7 @@
 
   <div class="card">
     <h2>データの保存・バックアップ</h2>
-    <p class="lead" style="font-size:13px;margin-bottom:12px;">入力した内容は、この端末(このブラウザ)の中に<b>自動で保存</b>されます。外部には送信されません。機種変更やブラウザのデータ削除に備えて、月に1回は「全データをバックアップ」で保存しておくと安心です。</p>
+    <p class="lead" style="font-size:13px;margin-bottom:12px;">入力した内容は、この端末(このブラウザ)の中に<b>自動で保存</b>されます。外部には送信されません。機種変更やブラウザのデータ削除に備えて、<b>週に1回</b>は「全データをバックアップ」で保存しておくと安心です。iPhoneは<b>ホーム画面に追加したアイコンから開く</b>と、7日間開かないとデータが消える仕組みの対象外になります。Safari・Chrome・LINEやInstagramの中・ホーム画面のアイコンは保存場所が別なので、<b>いつも同じ場所から開いてください</b>。</p>
     <div class="note" id="autosaveStatus" style="margin-top:0;">自動保存:準備中</div>
     <div class="grid2" style="margin-top:12px;">
       <button class="btn secondary" id="backupAllBtn">全データをバックアップ(JSON)</button>
@@ -467,7 +476,7 @@
   <div id="errorArea"></div>
 
   <footer>
-    <div id="appVersion" style="margin-bottom:8px;">バージョン 2026.11.25c</div>
+    <div id="appVersion" style="margin-bottom:8px;">バージョン 2026.12.11</div>
     集計結果は必ずご自身でも見直してから決算書に転記してください。税額の最終判断は税務署・税理士にご確認ください。
     <br><br>
     本ツールはSquare、弥生株式会社、国税庁のいずれとも無関係の非公式ツールです。税務相談・申告代行を行うものではなく、確定申告の集計を補助するための計算ツールです。
@@ -2329,7 +2338,7 @@ function loadOwnerDrawInputs(){
 
 // ---- 自動保存(この端末のブラウザ内だけに保存。外部には送信しない) ----
 const STORE_KEY = 'square-kessansho-tool:v2';
-let saveTimer = null, restoring = false;
+let saveTimer = null, restoring = false, loaded = false; // loaded:保存データの読み込みが終わるまでは保存しない(空のデータで上書きしないため)
 function snapshot(){
   const opening = {};
   ['openingCapital','openingCash','openingBank','openingAR','openingCC'].forEach(id=> opening[id] = toInt(document.getElementById(id).value));
@@ -2342,19 +2351,111 @@ function setSaveStatus(text, warn){
   el.style.color = warn ? 'var(--warn)' : '';
 }
 function scheduleSave(){
-  if(restoring) return;
+  if(restoring || !loaded) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 400);
 }
-function saveNow(){
-  try{
-    localStorage.setItem(STORE_KEY, JSON.stringify(snapshot()));
-    const d = new Date();
-    setSaveStatus(`自動保存:済み(${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')})`);
-  } catch(err){
-    setSaveStatus('⚠ 自動保存できませんでした。領収書の画像が多いと端末の保存容量を超えることがあります。「全データをバックアップ」で保存してください。', true);
+// 保存先は IndexedDB(領収書の写真が多くても入る)。使えない環境だけ localStorage を使う
+const IDB_NAME = 'square-kessansho-tool', IDB_STORE = 'kv';
+let idbPromise = null, useIdb = true;
+function openIdb(){
+  if(!idbPromise){
+    idbPromise = new Promise((resolve, reject)=>{
+      try{
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = ()=> req.result.createObjectStore(IDB_STORE);
+        req.onsuccess = ()=> resolve(req.result);
+        req.onerror = ()=> reject(req.error || new Error('open failed'));
+        req.onblocked = ()=> reject(new Error('blocked'));
+      }catch(err){ reject(err); }
+    });
   }
+  return idbPromise;
 }
+function idbPut(key, value){
+  return openIdb().then(db=> new Promise((resolve, reject)=>{
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put(value, key);
+    tx.oncomplete = ()=> resolve();
+    tx.onerror = ()=> reject(tx.error || new Error('write failed'));
+    tx.onabort = ()=> reject(tx.error || new Error('write aborted'));
+  }));
+}
+function idbGet(key){
+  return openIdb().then(db=> new Promise((resolve, reject)=>{
+    const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key);
+    req.onsuccess = ()=> resolve(req.result);
+    req.onerror = ()=> reject(req.error || new Error('read failed'));
+  }));
+}
+function idbDel(key){
+  return openIdb().then(db=> new Promise((resolve)=>{
+    const tx = db.transaction(IDB_STORE, 'readwrite'); tx.objectStore(IDB_STORE).delete(key);
+    tx.oncomplete = ()=> resolve(); tx.onerror = ()=> resolve();
+  })).catch(()=>{});
+}
+function idbKeys(){
+  return openIdb().then(db=> new Promise((resolve, reject)=>{
+    const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).getAllKeys();
+    req.onsuccess = ()=> resolve(req.result || []); req.onerror = ()=> reject(req.error);
+  }));
+}
+// 領収書の画像は1枚ずつ別に保存し、ふだんの自動保存では文字のデータだけを書き込む(写真が多くても軽く動くように)
+const savedReceiptKeys = new Set();
+const receiptKeyCache = new WeakMap();
+function receiptKey(r){
+  if(receiptKeyCache.has(r) && receiptKeyCache.get(r).d === r.data) return receiptKeyCache.get(r).k;
+  // 画像データ全体から作る識別子(2種類の計算を組み合わせて、別の画像と重ならないようにする)
+  const d = r.data; let h1 = 0x811c9dc5, h2 = 5381;
+  for(let i=0;i<d.length;i++){ const c = d.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = (Math.imul(h2, 33) + c) | 0; }
+  const k = 'rc:' + d.length + ':' + (h1>>>0).toString(36) + (h2>>>0).toString(36);
+  receiptKeyCache.set(r, {d, k});
+  return k;
+}
+function liteSnapshot(){
+  const snap = snapshot();
+  const pending = [];
+  snap.expenses = snap.expenses.map(e=>{
+    if(!e.receipt || !e.receipt.data) return e;
+    const key = receiptKey(e.receipt);
+    if(!savedReceiptKeys.has(key)) pending.push([key, e.receipt.data]);
+    return {...e, receipt:{name:e.receipt.name, type:e.receipt.type, ref:key}};
+  });
+  return {snap, pending};
+}
+async function saveIdb(){
+  const {snap, pending} = liteSnapshot();
+  for(const [key, data] of pending){ await idbPut(key, data); savedReceiptKeys.add(key); }
+  await idbPut(STORE_KEY, JSON.stringify(snap));
+  // 使われなくなった領収書の画像を片付ける
+  const used = new Set(snap.expenses.filter(e=>e.receipt && e.receipt.ref).map(e=>e.receipt.ref));
+  const keys = await idbKeys();
+  for(const k of keys){ if(typeof k==='string' && k.startsWith('rc:') && !used.has(k)){ await idbDel(k); savedReceiptKeys.delete(k); } }
+}
+async function inflateReceipts(data){
+  // 保存データの中の領収書(参照)を、画像データに戻す
+  if(!data || !Array.isArray(data.expenses)) return data;
+  for(const e of data.expenses){
+    if(e && e.receipt && typeof e.receipt.ref==='string' && !e.receipt.data){
+      try{ const d = await idbGet(e.receipt.ref); if(typeof d==='string'){ e.receipt.data = d; savedReceiptKeys.add(e.receipt.ref); } else { e.receipt = null; } }
+      catch(err){ e.receipt = null; }
+    }
+  }
+  return data;
+}
+let saveSeq = 0;
+function saveNow(){
+  clearTimeout(saveTimer); saveTimer = null;
+  const seq = ++saveSeq;
+  const ok = ()=>{ if(seq!==saveSeq) return; const d = new Date(); setSaveStatus(`自動保存:済み(${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')})`); };
+  const fail = ()=>{ if(seq!==saveSeq) return; setSaveStatus('⚠ 自動保存できませんでした。端末の空き容量が少ない可能性があります。「全データをバックアップ」で保存してください。', true); };
+  const viaLocal = ()=>{ try{ localStorage.setItem(STORE_KEY, JSON.stringify(snapshot())); ok(); }catch(err){ fail(); } };
+  if(!useIdb){ viaLocal(); return Promise.resolve(); }
+  return saveIdb().then(ok).catch(()=>{ fail(); });
+}
+// 画面を閉じる・アプリを切り替えるときに、保存待ちがあればすぐ保存する
+window.addEventListener('pagehide', ()=>{ if(saveTimer) saveNow(); });
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='hidden' && saveTimer) saveNow(); });
 function applySnapshot(data){
   if(!data || typeof data!=='object') throw new Error('invalid');
   restoring = true;
@@ -2390,25 +2491,38 @@ function applySnapshot(data){
     renderManualSales(); renderCc(); renderAssets(); renderResults(); renderBalanceSheet(); renderLossCarryforward();
   } finally { restoring = false; }
 }
-function loadSaved(){
-  let raw = null;
-  try{ raw = localStorage.getItem(STORE_KEY); } catch(err){ setSaveStatus('⚠ このブラウザでは自動保存が使えません(プライベートモードなど)。こまめに「全データをバックアップ」で保存してください。', true); return; }
-  if(!raw){ setSaveStatus('自動保存:オン(まだデータはありません)'); return; }
-  try{ applySnapshot(JSON.parse(raw)); setSaveStatus('自動保存:前回の続きのデータを読み込みました'); }
+async function loadSaved(){ try{ await loadSavedInner(); } finally { loaded = true; } }
+async function loadSavedInner(){
+  let raw = null, fromLocal = false;
+  try{ raw = await idbGet(STORE_KEY); }catch(err){ useIdb = false; }
+  if(raw == null){
+    // 以前の版(localStorageに保存)からの引き継ぎ
+    try{ raw = localStorage.getItem(STORE_KEY); fromLocal = raw != null; }
+    catch(err){ if(!useIdb){ setSaveStatus('⚠ このブラウザでは自動保存が使えません(プライベートモードなど)。こまめに「全データをバックアップ」で保存してください。', true); return; } }
+  }
+  if(raw == null){ setSaveStatus('自動保存:オン(まだデータはありません)'); return; }
+  try{
+    let data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if(!fromLocal) data = await inflateReceipts(data);
+    applySnapshot(data);
+    setSaveStatus('自動保存:前回の続きのデータを読み込みました');
+    if(fromLocal && useIdb){
+      // 新しい保存先に移し、移せたら古い保存場所を空ける(容量不足の防止)
+      try{ await saveIdb(); localStorage.removeItem(STORE_KEY); }catch(err){}
+    }
+  }
   catch(err){ setSaveStatus('⚠ 保存データを読み込めませんでした。バックアップから復元してください。', true); }
+  if(window.SG) SG.render();
 }
-document.getElementById('backupAllBtn').addEventListener('click', ()=>{
-  const blob = new Blob([JSON.stringify(snapshot(),null,2)], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = `確定申告ツール_全データ_${localToday()}.json`;
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-});
+async function backupAll(){
+  const r = await SG.exportFile(`kakutei-tool_backup_${localToday()}.json`, JSON.stringify(snapshot()));
+  if(r!=='cancel') setSaveStatus('バックアップを保存しました。端末以外の場所(「ファイル」アプリのiCloud Drive・Googleドライブなど)にも保管しておくと安心です。');
+}
+document.getElementById('backupAllBtn').addEventListener('click', backupAll);
 document.getElementById('restoreAllBtn').addEventListener('click', ()=> document.getElementById('restoreAllInput').click());
 document.getElementById('restoreAllInput').addEventListener('change', async (e)=>{
   const file = e.target.files[0]; if(!file) return;
-  try{ applySnapshot(JSON.parse(await file.text())); saveNow(); clearError(); }
+  try{ applySnapshot(JSON.parse(await file.text())); await saveNow(); clearError(); if(window.SG) SG.render(); }
   catch(err){ showError('バックアップの読み込みに失敗しました。「全データをバックアップ」で保存したファイルを選んでください。'); }
   e.target.value='';
 });
@@ -2416,6 +2530,7 @@ document.getElementById('clearAllBtn').addEventListener('click', ()=> document.g
 document.getElementById('clearCancelBtn').addEventListener('click', ()=> document.getElementById('clearConfirm').classList.add('hidden'));
 document.getElementById('clearOkBtn').addEventListener('click', ()=>{
   try{ localStorage.removeItem(STORE_KEY); }catch(err){}
+  idbKeys().then(keys=> keys.forEach(k=> idbDel(k))).catch(()=>{}); savedReceiptKeys.clear();
   applySnapshot({});
   fileList.innerHTML = '';
   document.getElementById('clearConfirm').classList.add('hidden');
@@ -2426,6 +2541,100 @@ syncYearOptions();
 loadOwnerDrawInputs();
 renderAssets();
 loadSaved();
+</script>
+<script>
+window.SG_CFG = { key:"square-kessansho-tool", appName:"確定申告", importLabel:"データの保存・バックアップ」→「バックアップから復元",
+  hasData:()=> allTransactions.length>0 || expenseEntries.length>0 || manualSales.length>0 || assetEntries.length>0,
+  backup:()=> backupAll() };
+// ==== データ保護(ホーム画面・バックアップ案内) ====
+(function(){
+const CFG = window.SG_CFG;
+const ua = navigator.userAgent || '';
+const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+const standalone = navigator.standalone===true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+const inApp = /Line\/|Instagram|FBAN|FBAV|FB_IAB|MicroMessenger|TikTok|Twitter|YJApp|GSA\//i.test(ua);
+const K_BACKUP = CFG.key + ':lastBackup', K_HIDE = CFG.key + ':hideHomeTip';
+const ls = {
+get(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } },
+set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+};
+const p2 = n=>String(n).padStart(2,'0');
+const today = ()=>{ const d=new Date(); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
+const daysSince = s=>{ const a=new Date(s+'T00:00:00'), b=new Date(today()+'T00:00:00'); return Math.round((b-a)/86400000); };
+const css = `
+.sg{border-radius:12px;padding:12px 14px;margin:0 0 12px;font-size:13px;line-height:1.7;}
+.sg b{font-weight:700;}
+.sg ol{margin:6px 0 4px;padding-left:1.4em;}
+.sg .sgRow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;}
+.sg button{font:inherit;font-size:13px;font-weight:600;border-radius:9px;padding:8px 12px;cursor:pointer;border:1px solid currentColor;background:#fff;}
+.sg.warn{background:#FBEAE0;color:#7A3B14;}
+.sg.info{background:#F3E3E8;color:#5E2A3C;}
+.sg.ok{background:transparent;color:#6B6058;padding:0;font-size:11.5px;text-align:right;margin:-6px 0 10px;}
+.sg.ok button{padding:3px 8px;font-size:11.5px;margin-left:6px;}`;
+const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+
+function render(){
+const box = document.getElementById('sgBox'); if(!box) return;
+let h = '';
+if(inApp){
+h += `<div class="sg warn"><b>⚠ LINE・Instagramなどのアプリの中で開いています</b><br>ここで入力したデータは、Safari・Chromeやホーム画面のアイコンからは見えません(保存場所が別です)。画面の「…」や共有ボタンから<b>「ブラウザで開く」(iPhoneはSafari)</b>を選び、ホーム画面に追加して使ってください。</div>`;
+} else if(isIOS && !standalone && ls.get(K_HIDE)!==today()){
+h += `<div class="sg info"><b>📱 ホーム画面に追加して使ってください</b><br>Safariのまま使うと、<b>7日ほど開かなかったときにデータが消える</b>ことがあります。ホーム画面のアイコンから開けば、この自動消去の対象外になります。
+<ol><li>アドレスバーの右の <b>「…」</b> をタップ → <b>「共有」</b>(古いiPhoneは画面下の共有ボタン <b>[↑]</b>)</li><li>下にスクロールして <b>「ホーム画面に追加」</b>(見つからないときは「その他」の中)</li><li><b>「Webアプリとして開く」をオン</b>のまま、右上の <b>「追加」</b></li><li>次からは、ホーム画面の「${CFG.appName}」アイコンから開く</li></ol>
+${CFG.hasData() ? `<b>すでにここで入力したデータがある方へ:</b>ホーム画面のアイコンとSafariは保存場所が別なので、データは自動では引き継がれません。先に下の「今すぐバックアップ」で保存し、ホーム画面のアイコンで開いてから「${CFG.importLabel}」で読み込んでください。<br>` : ''}
+※プライベートブラウズ(アドレスバーが黒っぽい状態)では、タブを閉じるとデータが消えます。
+<div class="sgRow">${CFG.hasData()?'<button type="button" data-sg="backup">今すぐバックアップ</button>':''}<button type="button" data-sg="hide">今日は表示しない</button></div></div>`;
+}
+if(CFG.hasData()){
+const last = ls.get(K_BACKUP);
+if(!last){
+h += `<div class="sg warn"><b>まだバックアップを取っていません。</b>機種変更や故障、ブラウザのデータ消去に備えて、バックアップを保存しておきましょう。<div class="sgRow"><button type="button" data-sg="backup">今すぐバックアップ</button></div></div>`;
+} else {
+const d = daysSince(last);
+if(d >= 7){
+h += `<div class="sg warn"><b>最後のバックアップから${d}日たっています</b>(${last.replace(/-/g,'/')})。週に1回を目安に保存しましょう。<div class="sgRow"><button type="button" data-sg="backup">今すぐバックアップ</button></div></div>`;
+} else {
+h += `<div class="sg ok">最後のバックアップ:${last.replace(/-/g,'/')}(${d===0?'今日':d+'日前'})<button type="button" data-sg="backup">バックアップ</button></div>`;
+}
+}
+}
+box.innerHTML = h;
+}
+
+document.addEventListener('click', e=>{
+const b = e.target.closest('[data-sg]'); if(!b) return;
+if(b.dataset.sg==='hide'){ ls.set(K_HIDE, today()); render(); }
+else if(b.dataset.sg==='backup'){ CFG.backup(); }
+});
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') render(); });
+
+// バックアップファイルを渡す(iPhoneは共有シートで「ファイルに保存」できるように)
+async function exportFile(filename, text){
+const blob = new Blob([text], {type:'application/json'});
+try{
+const file = new File([blob], filename, {type:'application/json'});
+if(isIOS && navigator.canShare && navigator.canShare({files:[file]})){
+await navigator.share({files:[file], title: filename});
+mark(); return 'shared';
+}
+}catch(err){
+if(err && err.name==='AbortError') return 'cancel';
+}
+const url = URL.createObjectURL(blob);
+const a = document.createElement('a');
+a.href = url; a.download = filename;
+document.body.appendChild(a); a.click(); document.body.removeChild(a);
+setTimeout(()=>URL.revokeObjectURL(url), 1000);
+mark(); return 'downloaded';
+}
+function mark(){ ls.set(K_BACKUP, today()); render(); }
+
+// 容量不足でも消さないようブラウザにお願いする(許可されない場合もあります)
+try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{}); }catch(e){}
+
+window.SG = { render, exportFile, isIOS, standalone, inApp };
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', render); else render();
+})();
 </script>
 </body>
 </html>
